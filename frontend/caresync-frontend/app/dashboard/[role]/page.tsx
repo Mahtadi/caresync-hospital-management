@@ -1,237 +1,139 @@
 "use client";
-
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Activity, CalendarDays, ClipboardList, LogOut, ShieldCheck, Stethoscope, Users, RefreshCw, Database } from "lucide-react";
+import { Activity, CalendarDays, Database, LogOut, RefreshCw, ShieldCheck, Stethoscope, Users, Building2, Plus, Search, FileText, Pill, Check, X, UserPlus } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { useAuth } from "@/components/auth-provider";
-import { ApiError, dashboardApi } from "@/lib/api";
-import type { Appointment, AdminDashboardStats, DoctorDashboardStats, PatientDashboardStats, Role } from "@/lib/api";
-
-const roleLabels: Record<Role, string> = {
-  PATIENT: "Patient",
-  DOCTOR: "Doctor",
-  ADMIN: "Administrator",
-};
+import { ApiError, Appointment, AdminDashboardStats, DoctorDashboardStats, PatientDashboardStats, Role, dashboardApi, doctorApi, departmentApi, patientApi, appointmentApi, medicalRecordApi, prescriptionApi, Doctor, Department, Patient, MedicalRecord, Prescription } from "@/lib/api";
 
 type DashboardStats = AdminDashboardStats | DoctorDashboardStats | PatientDashboardStats;
-type StatCard = { label: string; value: number; icon: typeof Users };
+type Tab = "overview" | "doctors" | "appointments" | "patients" | "departments" | "records" | "prescriptions";
+const roleLabels: Record<Role,string> = { ADMIN:"Administrator", DOCTOR:"Doctor", PATIENT:"Patient" };
 
-function statsForRole(role: Role, stats: DashboardStats): StatCard[] {
-  if (role === "ADMIN") {
-    const value = stats as AdminDashboardStats;
-    return [
-      { label: "Total patients", value: value.totalPatients, icon: Users },
-      { label: "Total doctors", value: value.totalDoctors, icon: Stethoscope },
-      { label: "Appointments", value: value.totalAppointments, icon: CalendarDays },
-      { label: "Departments", value: value.totalDepartments, icon: ClipboardList },
-      { label: "Pending appointments", value: value.pendingAppointments, icon: Activity },
-      { label: "Completed appointments", value: value.completedAppointments, icon: ShieldCheck },
-    ];
-  }
-  if (role === "DOCTOR") {
-    const value = stats as DoctorDashboardStats;
-    return [
-      { label: "Today's appointments", value: value.todayAppointments, icon: CalendarDays },
-      { label: "Assigned patients", value: value.totalAssignedPatients, icon: Users },
-      { label: "Pending requests", value: value.pendingAppointmentRequests, icon: Activity },
-    ];
-  }
-  const value = stats as PatientDashboardStats;
-  return [
-    { label: "Total appointments", value: value.totalAppointments, icon: CalendarDays },
-    { label: "Upcoming appointments", value: value.upcomingAppointments, icon: Activity },
-    { label: "Prescriptions", value: value.prescriptionCount, icon: ClipboardList },
-    { label: "Medical records", value: value.medicalRecordCount, icon: ShieldCheck },
-  ];
-}
-
-function formatDate(value: string): string {
+function dateLabel(value?: string) {
+  if (!value) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 }
-
-function statusClass(status: Appointment["status"]): string {
-  switch (status) {
-    case "CONFIRMED": return "bg-blue-50 text-blue-700";
-    case "COMPLETED": return "bg-emerald-50 text-emerald-700";
-    case "CANCELLED":
-    case "REJECTED": return "bg-red-50 text-red-700";
-    default: return "bg-amber-50 text-amber-700";
-  }
+function statusClass(status: Appointment["status"]) {
+  return status === "CONFIRMED" ? "bg-blue-50 text-blue-700" : status === "COMPLETED" ? "bg-emerald-50 text-emerald-700" : status === "CANCELLED" || status === "REJECTED" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700";
 }
+function Field({label,children}:{label:string;children:React.ReactNode}) { return <label className="block"><span className="mb-1.5 block text-xs font-bold text-slate-600">{label}</span>{children}</label>; }
+const inputClass="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-care-blue focus:ring-4 focus:ring-blue-100";
+function Panel({title,description,children}:{title:string;description?:string;children:React.ReactNode}) { return <section className="rounded-2xl border border-blue-100 bg-white p-5 shadow-[0_8px_30px_rgba(16,43,80,.04)] sm:p-6"><div className="mb-5"><h2 className="font-extrabold text-care-navy">{title}</h2>{description&&<p className="mt-1 text-sm text-slate-500">{description}</p>}</div>{children}</section>; }
+function Empty({children}:{children:string}) { return <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">{children}</div>; }
 
 export default function DashboardPage() {
-  const { role } = useParams<{ role: string }>();
+  const { role } = useParams<{role:string}>();
   const router = useRouter();
-  const { user, loading, logout } = useAuth();
-  const expected: Role = role === "admin" ? "ADMIN" : role === "doctor" ? "DOCTOR" : "PATIENT";
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [dataLoading, setDataLoading] = useState(true);
-  const [apiError, setApiError] = useState("");
+  const {user,loading,logout}=useAuth();
+  const expected:Role=role==="admin"?"ADMIN":role==="doctor"?"DOCTOR":"PATIENT";
+  const [tab,setTab]=useState<Tab>("overview");
+  const [stats,setStats]=useState<DashboardStats|null>(null);
+  const [appointments,setAppointments]=useState<Appointment[]>([]);
+  const [doctors,setDoctors]=useState<Doctor[]>([]);
+  const [departments,setDepartments]=useState<Department[]>([]);
+  const [patients,setPatients]=useState<Patient[]>([]);
+  const [records,setRecords]=useState<MedicalRecord[]>([]);
+  const [prescriptions,setPrescriptions]=useState<Prescription[]>([]);
+  const [busy,setBusy]=useState(false); const [dataLoading,setDataLoading]=useState(true);
+  const [error,setError]=useState(""); const [notice,setNotice]=useState("");
+  const [search,setSearch]=useState(""); const [departmentFilter,setDepartmentFilter]=useState("");
+  const [bookingDoctor,setBookingDoctor]=useState<number|null>(null);
+  const [bookingTime,setBookingTime]=useState(""); const [bookingReason,setBookingReason]=useState("");
+  const [doctorForm,setDoctorForm]=useState({fullName:"",email:"",password:"",phone:"",specialization:"",qualification:"",consultationFee:"",departmentId:""});
+  const [departmentForm,setDepartmentForm]=useState({name:"",description:""});
+  const [recordForm,setRecordForm]=useState({patientId:"",title:"",recordType:"Consultation",description:""});
+  const [prescriptionForm,setPrescriptionForm]=useState({appointmentId:"",medication:"",dosage:"",instructions:""});
 
-  useEffect(() => {
-    if (!loading && !user) router.replace("/login");
-    else if (!loading && user && user.role !== expected) router.replace(`/dashboard/${user.role.toLowerCase()}`);
-  }, [loading, user, expected, router]);
+  useEffect(()=>{ if(!loading&&!user)router.replace("/login"); else if(!loading&&user&&user.role!==expected)router.replace(`/dashboard/${user.role.toLowerCase()}`); },[loading,user,expected,router]);
 
-  const loadDashboard = useCallback(async () => {
-    if (!user || user.role !== expected) return;
-    setDataLoading(true);
-    setApiError("");
+  const loadDashboard=useCallback(async()=>{
+    if(!user||user.role!==expected)return;
+    setDataLoading(true);setError("");
     try {
-      const [dashboardStats, appointmentRows] = await Promise.all([
-        user.role === "ADMIN" ? dashboardApi.admin()
-          : user.role === "DOCTOR" ? dashboardApi.doctor()
-          : dashboardApi.patient(),
-        dashboardApi.appointments(user.role),
-      ]);
-      setStats(dashboardStats);
-      setAppointments(appointmentRows);
-    } catch (error) {
-      setStats(null);
-      setAppointments([]);
-      setApiError(error instanceof ApiError ? error.message : "Could not load dashboard data from the server.");
-    } finally {
-      setDataLoading(false);
-    }
-  }, [user, expected]);
+      const tasks:Promise<unknown>[]=[
+        user.role==="ADMIN"?dashboardApi.admin():user.role==="DOCTOR"?dashboardApi.doctor():dashboardApi.patient(),
+        dashboardApi.appointments(user.role),doctorApi.list(),departmentApi.list(),medicalRecordApi.list(),prescriptionApi.list()
+      ];
+      if(user.role==="ADMIN")tasks.push(patientApi.list());
+      const result=await Promise.all(tasks);
+      setStats(result[0] as DashboardStats);setAppointments(result[1] as Appointment[]);setDoctors(result[2] as Doctor[]);setDepartments(result[3] as Department[]);setRecords(result[4] as MedicalRecord[]);setPrescriptions(result[5] as Prescription[]);
+      if(user.role==="ADMIN")setPatients(result[6] as Patient[]);
+    } catch(e) {setError(e instanceof ApiError?e.message:"Could not load dashboard data from the server.");}
+    finally{setDataLoading(false);}
+  },[user,expected]);
+  useEffect(()=>{if(!loading&&user&&user.role===expected)void loadDashboard();},[loading,user,expected,loadDashboard]);
 
-  useEffect(() => {
-    if (!loading && user && user.role === expected) void loadDashboard();
-  }, [loading, user, expected, loadDashboard]);
+  const refreshDoctors=useCallback(async()=>{try{setDoctors(await doctorApi.list(search,departmentFilter?Number(departmentFilter):undefined));}catch(e){setError(e instanceof Error?e.message:"Could not load doctors.");}},[search,departmentFilter]);
+  useEffect(()=>{if(tab==="doctors"&&user?.role==="PATIENT")void refreshDoctors();},[tab,user,refreshDoctors]);
 
-  if (loading || !user || user.role !== expected) {
-    return <div className="grid min-h-screen place-items-center text-sm font-semibold text-slate-500">Checking your secure session...</div>;
-  }
+  async function runAction(action:()=>Promise<unknown>,success:string){setBusy(true);setError("");setNotice("");try{await action();setNotice(success);await loadDashboard();}catch(e){setError(e instanceof Error?e.message:"The request could not be completed.");}finally{setBusy(false);}}
+  async function handleLogout(){await logout();router.replace("/login");}
+  async function bookAppointment(e:FormEvent){e.preventDefault();if(!bookingDoctor)return;await runAction(()=>appointmentApi.book({doctorId:bookingDoctor,appointmentTime:bookingTime,reason:bookingReason}),"Appointment request submitted. The selected doctor will review it.");setBookingDoctor(null);setBookingTime("");setBookingReason("");}
+  async function createDoctor(e:FormEvent){e.preventDefault();await runAction(()=>doctorApi.create({...doctorForm,consultationFee:doctorForm.consultationFee?Number(doctorForm.consultationFee):undefined,departmentId:doctorForm.departmentId?Number(doctorForm.departmentId):undefined}),"Doctor account created successfully.");setDoctorForm({fullName:"",email:"",password:"",phone:"",specialization:"",qualification:"",consultationFee:"",departmentId:""});}
+  async function createDepartment(e:FormEvent){e.preventDefault();await runAction(()=>departmentApi.create(departmentForm),"Department created successfully.");setDepartmentForm({name:"",description:""});}
+  async function createRecord(e:FormEvent){e.preventDefault();if(!user)return;await runAction(()=>medicalRecordApi.create({patientId:Number(recordForm.patientId),doctorId:Number(user.id),title:recordForm.title,recordType:recordForm.recordType,description:recordForm.description}),"Medical record added.");setRecordForm({patientId:"",title:"",recordType:"Consultation",description:""});}
+  async function createPrescription(e:FormEvent){e.preventDefault();await runAction(()=>prescriptionApi.create({...prescriptionForm,appointmentId:Number(prescriptionForm.appointmentId)}),"Prescription issued.");setPrescriptionForm({appointmentId:"",medication:"",dosage:"",instructions:""});}
 
-  const roleName = roleLabels[user.role];
-  const cards = stats ? statsForRole(user.role, stats) : [];
-  const sortedAppointments = [...appointments].sort((a, b) =>
-    new Date(b.appointmentTime).getTime() - new Date(a.appointmentTime).getTime()
-  ).slice(0, 6);
+  if(loading||!user||user.role!==expected)return <div className="grid min-h-screen place-items-center text-sm font-semibold text-slate-500">Checking your secure session...</div>;
+  const roleName=roleLabels[user.role];
+  const tabs: {id:Tab;label:string;icon:typeof Activity}[] = user.role==="ADMIN"?[
+    {id:"overview",label:"Overview",icon:Activity},{id:"doctors",label:"Doctors",icon:Stethoscope},{id:"patients",label:"Patients",icon:Users},{id:"departments",label:"Departments",icon:Building2},{id:"appointments",label:"Appointments",icon:CalendarDays},{id:"records",label:"Medical records",icon:FileText},{id:"prescriptions",label:"Prescriptions",icon:Pill}
+  ]:user.role==="DOCTOR"?[
+    {id:"overview",label:"Overview",icon:Activity},{id:"appointments",label:"Appointments",icon:CalendarDays},{id:"records",label:"Medical records",icon:FileText},{id:"prescriptions",label:"Prescriptions",icon:Pill}
+  ]:[
+    {id:"overview",label:"Overview",icon:Activity},{id:"doctors",label:"Find a doctor",icon:Stethoscope},{id:"appointments",label:"My appointments",icon:CalendarDays},{id:"records",label:"Medical records",icon:FileText},{id:"prescriptions",label:"Prescriptions",icon:Pill}
+  ];
+  const greeting=user.role==="ADMIN"?"Welcome, Admin.":user.role==="DOCTOR"?`Welcome, Dr. ${user.name.replace(/^Dr\.\s*/i,"")}.`:"Welcome, Patient.";
+  const minBookingTime = new Date(Date.now()+60000);
+  minBookingTime.setMinutes(minBookingTime.getMinutes()-minBookingTime.getTimezoneOffset());
+  const statEntries=stats?(user.role==="ADMIN"?[
+    ["Patients",(stats as AdminDashboardStats).totalPatients],["Doctors",(stats as AdminDashboardStats).totalDoctors],["Appointments",(stats as AdminDashboardStats).totalAppointments],["Departments",(stats as AdminDashboardStats).totalDepartments],["Pending",(stats as AdminDashboardStats).pendingAppointments],["Completed",(stats as AdminDashboardStats).completedAppointments]
+  ]:user.role==="DOCTOR"?[["Today's appointments",(stats as DoctorDashboardStats).todayAppointments],["Assigned patients",(stats as DoctorDashboardStats).totalAssignedPatients],["Pending requests",(stats as DoctorDashboardStats).pendingAppointmentRequests]]:[
+    ["Appointments",(stats as PatientDashboardStats).totalAppointments],["Upcoming",(stats as PatientDashboardStats).upcomingAppointments],["Prescriptions",(stats as PatientDashboardStats).prescriptionCount],["Medical records",(stats as PatientDashboardStats).medicalRecordCount]
+  ]):[];
+  const visibleDoctors=doctors.filter(d=>d.active);
+  const doctorPatients=appointments.filter(a=>a.status==="CONFIRMED"||a.status==="COMPLETED").map(a=>({id:a.patientId,name:a.patientName})).filter((p,i,arr)=>arr.findIndex(x=>x.id===p.id)===i);
 
-  async function handleLogout() {
-    await logout();
-    router.replace("/login");
-  }
+  return <main className="min-h-screen bg-care-bg">
+    <header className="border-b border-blue-100 bg-white"><div className="container-shell flex h-20 items-center justify-between"><Link href="/"><Logo/></Link><div className="flex items-center gap-4"><div className="hidden text-right sm:block"><p className="text-sm font-bold text-care-navy">{user.name}</p><p className="text-xs text-slate-500">{roleName}</p></div><button onClick={handleLogout} className="flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 hover:border-red-200 hover:text-red-600"><LogOut size={16}/> Logout</button></div></div></header>
+    <div className="container-shell py-8 sm:py-10">
+      <div className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm font-bold uppercase tracking-[.18em] text-care-blue">{roleName} workspace</p><h1 className="mt-2 text-3xl font-extrabold text-care-navy">{greeting}</h1><p className="mt-2 text-slate-500">Manage your CareSync hospital workspace.</p></div><button onClick={()=>void loadDashboard()} disabled={dataLoading} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-sm font-bold text-care-blue hover:bg-blue-50 disabled:opacity-60"><RefreshCw size={16} className={dataLoading?"animate-spin":""}/> Refresh data</button></div>
+      <nav className="mb-6 flex gap-2 overflow-x-auto rounded-2xl border border-blue-100 bg-white p-2">{tabs.map(t=><button key={t.id} onClick={()=>setTab(t.id)} className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${tab===t.id?"bg-care-blue text-white":"text-slate-600 hover:bg-blue-50 hover:text-care-blue"}`}><t.icon size={16}/>{t.label}</button>)}</nav>
+      {error&&<div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}{notice&&<div role="status" className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700">{notice}</div>}
 
-  return (
-    <main className="min-h-screen bg-care-bg">
-      <header className="border-b border-blue-100 bg-white">
-        <div className="container-shell flex h-20 items-center justify-between">
-          <Link href="/"><Logo /></Link>
-          <div className="flex items-center gap-4">
-            <div className="hidden text-right sm:block">
-              <p className="text-sm font-bold text-care-navy">{user.name}</p>
-              <p className="text-xs text-slate-500">{roleName}</p>
-            </div>
-            <button onClick={handleLogout} className="flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 hover:border-red-200 hover:text-red-600">
-              <LogOut size={16} /> Logout
-            </button>
-          </div>
-        </div>
-      </header>
+      {tab==="overview"&&<>
+        <section className="mb-7 rounded-2xl bg-care-navy p-6 text-white shadow-soft sm:flex sm:items-center sm:justify-between"><div><div className="flex items-center gap-2 text-blue-100"><ShieldCheck size={18} className="text-care-cyan"/> Signed in securely</div><p className="mt-2 text-xl font-extrabold">{roleName}</p><p className="mt-1 break-all text-sm text-blue-100/80">{user.email}</p></div><div className="mt-5 flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-sm text-blue-50 sm:mt-0"><Database size={18} className="text-care-cyan"/> Connected to Spring Boot API</div></section>
+        <div className="mb-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{dataLoading&&!stats?Array.from({length:4}).map((_,i)=><div key={i} className="h-28 animate-pulse rounded-2xl border border-blue-100 bg-white"/>):statEntries.map(([label,value])=><article key={String(label)} className="rounded-2xl border border-blue-100 bg-white p-5"><p className="text-sm font-semibold text-slate-500">{label}</p><p className="mt-3 text-3xl font-extrabold tabular-nums text-care-navy">{value}</p></article>)}</div>
+        {user.role==="PATIENT"&&<Panel title="Quick action" description="Find a specialist and request an appointment."><button onClick={()=>setTab("doctors")} className="rounded-xl bg-care-blue px-5 py-3 text-sm font-bold text-white hover:bg-blue-700"><Stethoscope className="mr-2 inline" size={17}/> Browse doctors</button></Panel>}
+        <Panel title="Recent appointments" description="Latest appointment activity from your account.">{appointments.length===0?<Empty>No appointment records are available yet.</Empty>:<AppointmentTable rows={[...appointments].sort((a,b)=>b.id-a.id).slice(0,6)} role={user.role} onStatus={(id,status)=>runAction(()=>appointmentApi.updateStatus(id,status),`Appointment ${status.toLowerCase()}.`)} onCancel={id=>runAction(()=>appointmentApi.cancel(id),"Appointment cancelled.")}/>}</Panel>
+      </>}
 
-      <div className="container-shell py-10">
-        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-sm font-bold uppercase tracking-[.18em] text-care-blue">{roleName} workspace</p>
-            <h1 className="mt-2 text-3xl font-extrabold text-care-navy">Welcome, {user.name.split(" ")[0]}.</h1>
-            <p className="mt-2 text-slate-500">Live information from your CareSync hospital database.</p>
-          </div>
-          <button onClick={() => void loadDashboard()} disabled={dataLoading} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-sm font-bold text-care-blue hover:bg-blue-50 disabled:opacity-60">
-            <RefreshCw size={16} className={dataLoading ? "animate-spin" : ""} /> Refresh data
-          </button>
-        </div>
+      {tab==="doctors"&&user.role==="PATIENT"&&<div className="space-y-5"><Panel title="Find a doctor" description="Browse active doctors registered by the hospital administrator."><div className="grid gap-3 sm:grid-cols-[1fr_240px_auto]"><div className="relative"><Search className="absolute left-3 top-3 text-slate-400" size={17}/><input className={`${inputClass} pl-10`} value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search name or specialization"/></div><select className={inputClass} value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)}><option value="">All departments</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select><button onClick={()=>void refreshDoctors()} className="rounded-xl bg-care-blue px-4 py-2.5 text-sm font-bold text-white">Search</button></div></Panel>
+        {visibleDoctors.length===0?<Empty>No active doctors were found. Please check back later or contact the hospital administrator.</Empty>:<div className="grid gap-4 md:grid-cols-2">{visibleDoctors.map(d=><article key={d.id} className="rounded-2xl border border-blue-100 bg-white p-5"><div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid h-12 w-12 place-items-center rounded-xl bg-care-pale text-care-blue"><Stethoscope/></span><div><h3 className="font-extrabold text-care-navy">{d.fullName}</h3><p className="text-sm text-care-blue">{d.specialization}</p></div></div>{d.consultationFee!=null&&<span className="rounded-lg bg-emerald-50 px-3 py-1.5 text-sm font-bold text-emerald-700">৳{d.consultationFee}</span>}</div><p className="mt-4 text-sm text-slate-500">{d.qualification||"Qualification not provided"}</p><p className="mt-1 text-xs text-slate-400">{d.departmentName||"Department not assigned"}</p><button onClick={()=>{setBookingDoctor(d.id);setTab("doctors");}} className="mt-5 w-full rounded-xl bg-care-blue px-4 py-3 text-sm font-bold text-white hover:bg-blue-700">Request appointment</button></article>)}</div>}
+        {bookingDoctor!==null&&<Panel title="Request an appointment" description={`Booking with ${doctors.find(d=>d.id===bookingDoctor)?.fullName||"selected doctor"}`}><form onSubmit={bookAppointment} className="grid gap-4 sm:grid-cols-2"><Field label="Date and time"><input required type="datetime-local" min={minBookingTime.toISOString().slice(0,16)} value={bookingTime} onChange={e=>setBookingTime(e.target.value)} className={inputClass}/></Field><Field label="Reason for visit"><input required maxLength={1000} value={bookingReason} onChange={e=>setBookingReason(e.target.value)} className={inputClass} placeholder="Briefly describe your concern"/></Field><div className="flex gap-2 sm:col-span-2"><button disabled={busy} className="rounded-xl bg-care-blue px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{busy?"Submitting...":"Submit request"}</button><button type="button" onClick={()=>setBookingDoctor(null)} className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-bold text-slate-600">Cancel</button></div></form></Panel>}
+      </div>}
 
-        <section className="mb-8 rounded-2xl bg-care-navy p-6 text-white shadow-soft sm:flex sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2 text-blue-100"><ShieldCheck size={18} className="text-care-cyan" /> Signed in securely</div>
-            <p className="mt-2 text-xl font-extrabold">{roleName}</p>
-            <p className="mt-1 break-all text-sm text-blue-100/80">{user.email}</p>
-          </div>
-          <div className="mt-5 flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-sm text-blue-50 sm:mt-0">
-            <Database size={18} className="text-care-cyan" /> Connected to Spring Boot API
-          </div>
-        </section>
+      {tab==="doctors"&&user.role==="ADMIN"&&<div className="space-y-5"><Panel title="Add a doctor" description="Only administrators can create doctor accounts. Share the initial password with the doctor securely."><form onSubmit={createDoctor} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"><Field label="Full name"><input required maxLength={120} className={inputClass} value={doctorForm.fullName} onChange={e=>setDoctorForm({...doctorForm,fullName:e.target.value})}/></Field><Field label="Email"><input required type="email" className={inputClass} value={doctorForm.email} onChange={e=>setDoctorForm({...doctorForm,email:e.target.value})}/></Field><Field label="Initial password (min 8)"><input required minLength={8} maxLength={100} type="password" className={inputClass} value={doctorForm.password} onChange={e=>setDoctorForm({...doctorForm,password:e.target.value})}/></Field><Field label="Phone"><input className={inputClass} value={doctorForm.phone} onChange={e=>setDoctorForm({...doctorForm,phone:e.target.value})}/></Field><Field label="Specialization"><input required className={inputClass} value={doctorForm.specialization} onChange={e=>setDoctorForm({...doctorForm,specialization:e.target.value})}/></Field><Field label="Qualification"><input className={inputClass} value={doctorForm.qualification} onChange={e=>setDoctorForm({...doctorForm,qualification:e.target.value})}/></Field><Field label="Consultation fee (৳)"><input type="number" min="0" step="0.01" className={inputClass} value={doctorForm.consultationFee} onChange={e=>setDoctorForm({...doctorForm,consultationFee:e.target.value})}/></Field><Field label="Department"><select className={inputClass} value={doctorForm.departmentId} onChange={e=>setDoctorForm({...doctorForm,departmentId:e.target.value})}><option value="">No department</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field><div className="flex items-end"><button disabled={busy} className="w-full rounded-xl bg-care-blue px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50"><UserPlus className="mr-2 inline" size={16}/> Create doctor</button></div></form></Panel><Panel title="Registered doctors" description="Active doctors currently visible in the patient directory."><SimpleTable headers={["Doctor","Specialization","Department","Fee","Action"]} rows={doctors.map(d=>[<b>{d.fullName}</b>,d.specialization,d.departmentName||"—",d.consultationFee==null?"—":`৳${d.consultationFee}`,<button onClick={()=>runAction(()=>doctorApi.deactivate(d.id),"Doctor deactivated.")} className="text-sm font-bold text-red-600">Deactivate</button>])}/></Panel></div>}
 
-        {apiError && (
-          <div role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-            <p className="font-bold">Could not load live dashboard data</p>
-            <p className="mt-1">{apiError}</p>
-            <p className="mt-2 text-xs">Check that the backend and PostgreSQL database are running, then refresh this page.</p>
-          </div>
-        )}
+      {tab==="patients"&&user.role==="ADMIN"&&<Panel title="Patient directory" description="Read-only access to registered patient accounts. Patient account changes are not available to administrators under the selected policy.">{patients.length===0?<Empty>No patient accounts found.</Empty>:<SimpleTable headers={["Patient","Email","Phone","Blood group","Status"]} rows={patients.map(p=>[<b>{p.fullName}</b>,p.email,p.phone||"—",p.bloodGroup||"—",p.active?"Active":"Inactive"])}/>}</Panel>}
 
-        <section>
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-lg font-extrabold text-care-navy">Overview</h2>
-            {dataLoading && <span className="text-xs font-semibold text-slate-400">Loading live data...</span>}
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {dataLoading && !stats ? Array.from({ length: user.role === "DOCTOR" ? 3 : 4 }).map((_, index) => (
-              <div key={index} className="h-28 animate-pulse rounded-2xl border border-blue-100 bg-white" />
-            )) : cards.map(({ label, value, icon: Icon }) => (
-              <article key={label} className="rounded-2xl border border-blue-100 bg-white p-5 shadow-[0_8px_30px_rgba(16,43,80,.04)]">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-slate-500">{label}</p>
-                  <span className="grid h-10 w-10 place-items-center rounded-xl bg-care-pale text-care-blue"><Icon size={20} /></span>
-                </div>
-                <p className="mt-3 text-3xl font-extrabold tabular-nums text-care-navy">{value}</p>
-              </article>
-            ))}
-            {!dataLoading && !stats && !apiError && (
-              <div className="rounded-2xl border border-blue-100 bg-white p-5 text-sm text-slate-500">No dashboard summary is available.</div>
-            )}
-          </div>
-        </section>
+      {tab==="departments"&&user.role==="ADMIN"&&<div className="space-y-5"><Panel title="Create department"><form onSubmit={createDepartment} className="grid gap-3 sm:grid-cols-[1fr_2fr_auto]"><Field label="Department name"><input required className={inputClass} value={departmentForm.name} onChange={e=>setDepartmentForm({...departmentForm,name:e.target.value})}/></Field><Field label="Description"><input className={inputClass} value={departmentForm.description} onChange={e=>setDepartmentForm({...departmentForm,description:e.target.value})}/></Field><button disabled={busy} className="self-end rounded-xl bg-care-blue px-5 py-2.5 text-sm font-bold text-white"><Plus className="mr-1 inline" size={16}/> Add</button></form></Panel><Panel title="Departments"><SimpleTable headers={["Department","Description","Action"]} rows={departments.map(d=>[<b>{d.name}</b>,d.description||"—",<button onClick={()=>runAction(()=>departmentApi.deactivate(d.id),"Department deactivated.")} className="text-sm font-bold text-red-600">Deactivate</button>])}/></Panel></div>}
 
-        <section className="mt-8 overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-[0_8px_30px_rgba(16,43,80,.04)]">
-          <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
-            <div>
-              <h2 className="font-extrabold text-care-navy">Recent appointments</h2>
-              <p className="mt-1 text-xs text-slate-500">Appointment records retrieved from the backend</p>
-            </div>
-            <CalendarDays className="text-care-blue" size={20} />
-          </div>
-          {dataLoading ? (
-            <div className="p-6 text-sm text-slate-500">Loading appointments...</div>
-          ) : sortedAppointments.length === 0 ? (
-            <div className="p-6 text-sm text-slate-500">There are no appointment records to show yet.</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[650px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="px-6 py-3 font-bold">{user.role === "PATIENT" ? "Doctor" : "Patient"}</th>
-                    <th className="px-6 py-3 font-bold">Specialization</th>
-                    <th className="px-6 py-3 font-bold">Date & time</th>
-                    <th className="px-6 py-3 font-bold">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {sortedAppointments.map((appointment) => (
-                    <tr key={appointment.id}>
-                      <td className="px-6 py-4 font-semibold text-care-navy">{user.role === "PATIENT" ? appointment.doctorName : appointment.patientName}</td>
-                      <td className="px-6 py-4 text-slate-500">{appointment.specialization}</td>
-                      <td className="px-6 py-4 text-slate-500">{formatDate(appointment.appointmentTime)}</td>
-                      <td className="px-6 py-4"><span className={`rounded-full px-3 py-1 text-xs font-bold ${statusClass(appointment.status)}`}>{appointment.status}</span></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+      {tab==="appointments"&&<Panel title={user.role==="DOCTOR"?"Appointment requests":"Appointment overview"} description={user.role==="DOCTOR"?"Review requests assigned to you. You are responsible for confirming or rejecting them.":user.role==="ADMIN"?"Administrators can monitor appointments and cancel when operationally necessary. Doctors approve or reject requests.":"Track your appointment requests and their status."}><AppointmentTable rows={appointments} role={user.role} onStatus={(id,status)=>runAction(()=>appointmentApi.updateStatus(id,status),`Appointment ${status.toLowerCase()}.`)} onCancel={id=>runAction(()=>appointmentApi.cancel(id),"Appointment cancelled.")}/></Panel>}
 
-        <p className="mt-6 flex items-center gap-2 text-xs text-slate-400"><Activity size={14} /> Dashboard figures are read from your authorized API endpoints; no sample statistics are hard-coded.</p>
-      </div>
-    </main>
-  );
+      {tab==="records"&&<div className="space-y-5">{user.role==="DOCTOR"&&<Panel title="Create medical record" description="You can create records only for patients with a confirmed or completed appointment with you."><form onSubmit={createRecord} className="grid gap-3 sm:grid-cols-2"><Field label="Patient"><select required className={inputClass} value={recordForm.patientId} onChange={e=>setRecordForm({...recordForm,patientId:e.target.value})}><option value="">Select patient</option>{doctorPatients.map(p=><option key={p.id} value={p.id}>{p.name} (#{p.id})</option>)}</select></Field><Field label="Record type"><select className={inputClass} value={recordForm.recordType} onChange={e=>setRecordForm({...recordForm,recordType:e.target.value})}><option>Consultation</option><option>Diagnosis</option><option>Lab result</option><option>Follow-up</option><option>Other</option></select></Field><Field label="Title"><input required maxLength={180} className={inputClass} value={recordForm.title} onChange={e=>setRecordForm({...recordForm,title:e.target.value})}/></Field><Field label="Description"><textarea required maxLength={4000} rows={3} className={inputClass} value={recordForm.description} onChange={e=>setRecordForm({...recordForm,description:e.target.value})}/></Field><button disabled={busy||doctorPatients.length===0} className="rounded-xl bg-care-blue px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save medical record</button></form>{doctorPatients.length===0&&<p className="mt-3 text-xs text-amber-700">No confirmed/completed patient relationships are available yet.</p>}</Panel>}<Panel title="Medical records" description={user.role==="ADMIN"?"Read-only oversight across patient medical records.":"Records associated with your account."}>{records.length===0?<Empty>No medical records found.</Empty>:<div className="space-y-3">{records.map(r=><article key={r.id} className="rounded-xl border border-slate-100 p-4"><div className="flex flex-wrap justify-between gap-2"><div><h3 className="font-bold text-care-navy">{r.title}</h3><p className="mt-1 text-xs text-slate-500">{r.recordType} · Patient: {r.patientName} · Doctor: {r.doctorName}</p></div><span className="text-xs text-slate-400">{dateLabel(r.recordDate)}</span></div><p className="mt-3 whitespace-pre-wrap text-sm text-slate-600">{r.description}</p></article>)}</div>}</Panel></div>}
+
+      {tab==="prescriptions"&&<div className="space-y-5">{user.role==="DOCTOR"&&<Panel title="Issue prescription" description="Prescriptions can be issued for your confirmed or completed appointments."><form onSubmit={createPrescription} className="grid gap-3 sm:grid-cols-2"><Field label="Appointment"><select required className={inputClass} value={prescriptionForm.appointmentId} onChange={e=>setPrescriptionForm({...prescriptionForm,appointmentId:e.target.value})}><option value="">Select appointment</option>{appointments.filter(a=>a.status==="CONFIRMED"||a.status==="COMPLETED").map(a=><option key={a.id} value={a.id}>#{a.id} · {a.patientName} · {dateLabel(a.appointmentTime)}</option>)}</select></Field><Field label="Medication"><input required maxLength={180} className={inputClass} value={prescriptionForm.medication} onChange={e=>setPrescriptionForm({...prescriptionForm,medication:e.target.value})}/></Field><Field label="Dosage"><input required maxLength={180} className={inputClass} value={prescriptionForm.dosage} onChange={e=>setPrescriptionForm({...prescriptionForm,dosage:e.target.value})}/></Field><Field label="Instructions"><textarea rows={2} maxLength={1000} className={inputClass} value={prescriptionForm.instructions} onChange={e=>setPrescriptionForm({...prescriptionForm,instructions:e.target.value})}/></Field><button disabled={busy||appointments.every(a=>a.status!=="CONFIRMED"&&a.status!=="COMPLETED")} className="rounded-xl bg-care-blue px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Issue prescription</button></form></Panel>}<Panel title="Prescriptions" description={user.role==="ADMIN"?"Read-only oversight of prescriptions.":"Prescriptions linked to your account."}>{prescriptions.length===0?<Empty>No prescriptions found.</Empty>:<div className="space-y-3">{prescriptions.map(p=><article key={p.id} className="rounded-xl border border-slate-100 p-4"><div className="flex flex-wrap justify-between gap-2"><div><h3 className="font-bold text-care-navy">{p.medication}</h3><p className="mt-1 text-xs text-slate-500">{p.dosage} · Patient: {p.patientName} · Dr. {p.doctorName}</p></div><span className="text-xs text-slate-400">{dateLabel(p.issuedAt)}</span></div>{p.instructions&&<p className="mt-3 text-sm text-slate-600">{p.instructions}</p>}</article>)}</div>}</Panel></div>}
+      <p className="mt-7 flex items-center gap-2 text-xs text-slate-400"><Activity size={14}/> Data is loaded from the authorized CareSync API. Access is enforced by the backend.</p>
+    </div>
+  </main>;
 }
+
+function AppointmentTable({rows,role,onStatus,onCancel}:{rows:Appointment[];role:Role;onStatus:(id:number,status:Appointment["status"])=>void;onCancel:(id:number)=>void}){
+  if(rows.length===0)return <Empty>No appointments found.</Empty>;
+  return <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">{role==="PATIENT"?"Doctor":"Patient"}</th><th className="px-4 py-3">Specialization</th><th className="px-4 py-3">Date & time</th><th className="px-4 py-3">Reason</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map(a=><tr key={a.id}><td className="px-4 py-4 font-semibold text-care-navy">{role==="PATIENT"?a.doctorName:a.patientName}</td><td className="px-4 py-4 text-slate-500">{a.specialization}</td><td className="px-4 py-4 text-slate-500">{dateLabel(a.appointmentTime)}</td><td className="max-w-[220px] px-4 py-4 text-slate-500">{a.reason}</td><td className="px-4 py-4"><span className={`rounded-full px-3 py-1 text-xs font-bold ${statusClass(a.status)}`}>{a.status}</span></td><td className="px-4 py-4"><div className="flex gap-2">{role==="DOCTOR"&&a.status==="PENDING"&&<><button title="Confirm" onClick={()=>onStatus(a.id,"CONFIRMED")} className="rounded-lg bg-emerald-50 p-2 text-emerald-700"><Check size={16}/></button><button title="Reject" onClick={()=>onStatus(a.id,"REJECTED")} className="rounded-lg bg-red-50 p-2 text-red-700"><X size={16}/></button></>}{role==="DOCTOR"&&a.status==="CONFIRMED"&&<button onClick={()=>onStatus(a.id,"COMPLETED")} className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">Complete</button>}{(role==="PATIENT"&&(a.status==="PENDING"||a.status==="CONFIRMED")||role==="ADMIN"&&(a.status==="PENDING"||a.status==="CONFIRMED"))&&<button onClick={()=>onCancel(a.id)} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700">Cancel</button>}</div></td></tr>)}</tbody></table></div>;
+}
+function SimpleTable({headers,rows}:{headers:string[];rows:React.ReactNode[][]}){return rows.length===0?<Empty>No records found.</Empty>:<div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{headers.map(h=><th key={h} className="px-4 py-3">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j} className="px-4 py-4 text-slate-600">{cell}</td>)}</tr>)}</tbody></table></div>;}

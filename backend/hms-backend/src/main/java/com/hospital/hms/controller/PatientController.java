@@ -49,19 +49,5 @@ public class PatientController {
     @PreAuthorize("hasRole('ADMIN')")
     public PatientResponse findById(@PathVariable Long id) { return patientService.findById(id); }
 
-    @PostMapping
-    @PreAuthorize("hasRole('ADMIN')")
-    public PatientResponse create(@Valid @RequestBody PatientCreateRequest request) {
-        return patientService.create(request);
-    }
 
-    @PutMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
-    public PatientResponse update(@PathVariable Long id, @Valid @RequestBody PatientUpdateRequest request) {
-        return patientService.update(id, request);
-    }
-
-    @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
-    public void deactivate(@PathVariable Long id) { patientService.deactivate(id); }
 }

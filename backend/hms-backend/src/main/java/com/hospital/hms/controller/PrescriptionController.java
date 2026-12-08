@@ -32,14 +32,14 @@ public class PrescriptionController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('DOCTOR','ADMIN')")
+    @PreAuthorize("hasRole('DOCTOR')")
     public PrescriptionResponse update(@PathVariable Long id, @AuthenticationPrincipal User user,
                                        @Valid @RequestBody PrescriptionUpdateRequest request) {
         return prescriptionService.update(id, user, request);
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('DOCTOR','ADMIN')")
+    @PreAuthorize("hasRole('DOCTOR')")
     public void deactivate(@PathVariable Long id, @AuthenticationPrincipal User user) {
         prescriptionService.deactivate(id, user);
     }

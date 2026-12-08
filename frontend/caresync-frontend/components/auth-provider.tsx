@@ -1,10 +1,11 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { authApi, CurrentUser, LoginPayload } from "@/lib/api";
+import { authApi, CurrentUser, LoginPayload, RegisterPayload } from "@/lib/api";
 
 type AuthContextValue = {
   user: CurrentUser | null; loading: boolean; error: string;
   login: (payload: LoginPayload) => Promise<CurrentUser>;
+  register: (payload: RegisterPayload) => Promise<CurrentUser>;
   logout: () => Promise<void>; refresh: () => Promise<void>;
 };
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -28,11 +29,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(account);
     return account;
   };
+  const register = async (payload: RegisterPayload) => {
+    setError("");
+    const account = await authApi.register(payload);
+    setUser(account);
+    return account;
+  };
   const logout = async () => {
     await authApi.logout();
     setUser(null);
   };
-  return <AuthContext.Provider value={{ user, loading, error, login, logout, refresh }}>
+  return <AuthContext.Provider value={{ user, loading, error, login, register, logout, refresh }}>
     {children}
   </AuthContext.Provider>;
 }

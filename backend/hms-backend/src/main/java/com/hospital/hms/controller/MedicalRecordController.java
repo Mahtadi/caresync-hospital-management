@@ -26,27 +26,28 @@ public class MedicalRecordController {
     }
 
     @GetMapping("/patient/{patientId}")
+    @PreAuthorize("hasAnyRole('PATIENT','DOCTOR','ADMIN')")
     public List<MedicalRecordResponse> forPatient(@PathVariable Long patientId,
                                                    @AuthenticationPrincipal User user) {
         return medicalRecordService.findForPatient(patientId, user);
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('DOCTOR','ADMIN')")
+    @PreAuthorize("hasRole('DOCTOR')")
     public MedicalRecordResponse create(@AuthenticationPrincipal User user,
                                         @Valid @RequestBody MedicalRecordRequest request) {
         return medicalRecordService.create(user, request);
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('DOCTOR','ADMIN')")
+    @PreAuthorize("hasRole('DOCTOR')")
     public MedicalRecordResponse update(@PathVariable Long id, @AuthenticationPrincipal User user,
                                         @Valid @RequestBody MedicalRecordUpdateRequest request) {
         return medicalRecordService.update(id, user, request);
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('DOCTOR','ADMIN')")
+    @PreAuthorize("hasRole('DOCTOR')")
     public void deactivate(@PathVariable Long id, @AuthenticationPrincipal User user) {
         medicalRecordService.deactivate(id, user);
     }

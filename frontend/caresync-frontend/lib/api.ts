@@ -73,7 +73,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  const responseText = await response.text();
+  if (!responseText.trim()) return undefined as T;
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) return undefined as T;
+  return JSON.parse(responseText) as T;
 }
 
 export type Role = "PATIENT" | "DOCTOR" | "ADMIN";
@@ -98,7 +102,19 @@ function toCurrentUser(user: BackendUser): CurrentUser {
   return { id: user.id, name: user.fullName, email: user.email, phone: user.phone, role: user.role };
 }
 
+export type RegisterPayload = {
+  fullName: string; email: string; password: string; phone?: string;
+  dateOfBirth?: string; address?: string; bloodGroup?: string;
+};
+
 export const authApi = {
+  async register(payload: RegisterPayload): Promise<CurrentUser> {
+    const response = await api<AuthResponse>("/api/auth/register", {
+      method: "POST", body: JSON.stringify(payload),
+    });
+    saveToken(response.token, true);
+    return toCurrentUser(response.user);
+  },
   async login(payload: LoginPayload): Promise<CurrentUser> {
     // rememberMe controls browser storage only; the Spring Boot login DTO accepts email/password.
     const response = await api<AuthResponse>("/api/auth/login", {
@@ -163,4 +179,62 @@ export const dashboardApi = {
   doctor: () => api<DoctorDashboardStats>("/api/doctors/dashboard"),
   patient: () => api<PatientDashboardStats>("/api/patients/dashboard"),
   appointments: (role: Role) => api<Appointment[]>(role === "ADMIN" ? "/api/appointments" : "/api/appointments/me"),
+};
+
+
+export type Doctor = {
+  id: number; fullName: string; email: string; phone?: string;
+  specialization: string; qualification?: string; consultationFee?: number;
+  departmentId?: number; departmentName?: string; active: boolean;
+};
+export type Department = { id: number; name: string; description?: string; active: boolean };
+export type Patient = {
+  id: number; fullName: string; email: string; phone?: string; dateOfBirth?: string;
+  address?: string; bloodGroup?: string; active: boolean; createdAt?: string;
+};
+export type MedicalRecord = {
+  id: number; patientId: number; patientName: string; doctorId: number; doctorName: string;
+  title: string; recordType: string; description: string; recordDate: string;
+};
+export type Prescription = {
+  id: number; appointmentId: number; patientId: number; patientName: string;
+  doctorId: number; doctorName: string; medication: string; dosage: string;
+  instructions?: string; issuedAt: string;
+};
+
+export const doctorApi = {
+  list: (search?: string, departmentId?: number) => {
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (departmentId) params.set("departmentId", String(departmentId));
+    const query = params.toString();
+    return api<Doctor[]>(`/api/doctors${query ? `?${query}` : ""}`);
+  },
+  create: (payload: {fullName:string;email:string;password:string;phone?:string;specialization:string;qualification?:string;consultationFee?:number;departmentId?:number}) =>
+    api<Doctor>("/api/doctors", {method:"POST", body:JSON.stringify(payload)}),
+  update: (id:number, payload: {fullName:string;phone?:string;specialization:string;qualification?:string;consultationFee?:number;departmentId?:number}) =>
+    api<Doctor>(`/api/doctors/${id}`, {method:"PUT", body:JSON.stringify(payload)}),
+  deactivate: (id:number) => api<void>(`/api/doctors/${id}`, {method:"DELETE"}),
+};
+export const departmentApi = {
+  list: () => api<Department[]>("/api/departments"),
+  create: (payload:{name:string;description?:string}) => api<Department>("/api/departments",{method:"POST",body:JSON.stringify(payload)}),
+  update: (id:number,payload:{name:string;description?:string}) => api<Department>(`/api/departments/${id}`,{method:"PUT",body:JSON.stringify(payload)}),
+  deactivate: (id:number) => api<void>(`/api/departments/${id}`,{method:"DELETE"}),
+};
+export const patientApi = {
+  list: () => api<Patient[]>("/api/patients"),
+};
+export const appointmentApi = {
+  book: (payload:{doctorId:number;appointmentTime:string;reason:string}) => api<Appointment>("/api/appointments",{method:"POST",body:JSON.stringify(payload)}),
+  updateStatus: (id:number,status:Appointment["status"]) => api<Appointment>(`/api/appointments/${id}/status`,{method:"PATCH",body:JSON.stringify({status})}),
+  cancel: (id:number) => api<Appointment>(`/api/appointments/${id}/cancel`,{method:"PATCH"}),
+};
+export const medicalRecordApi = {
+  list: () => api<MedicalRecord[]>("/api/medical-records/me"),
+  create: (payload:{patientId:number;doctorId?:number;title:string;recordType:string;description:string}) => api<MedicalRecord>("/api/medical-records",{method:"POST",body:JSON.stringify(payload)}),
+};
+export const prescriptionApi = {
+  list: () => api<Prescription[]>("/api/prescriptions/me"),
+  create: (payload:{appointmentId:number;medication:string;dosage:string;instructions?:string}) => api<Prescription>("/api/prescriptions",{method:"POST",body:JSON.stringify(payload)}),
 };

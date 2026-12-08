@@ -70,7 +70,6 @@ public class PrescriptionService {
     }
 
     private void ensureCanManage(Prescription prescription, User actor) {
-        if (actor.getRole() == Role.ADMIN) return;
         if (actor.getRole() == Role.DOCTOR && prescription.getDoctor().getId().equals(actor.getId())) return;
         throw new AccessDeniedException("You cannot modify this prescription.");
     }

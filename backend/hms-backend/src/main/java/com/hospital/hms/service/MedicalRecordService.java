@@ -4,7 +4,6 @@ import com.hospital.hms.domain.Role;
 import com.hospital.hms.dto.Dtos.*;
 import com.hospital.hms.entity.*;
 import com.hospital.hms.exception.ResourceNotFoundException;
-import com.hospital.hms.repository.DoctorRepository;
 import com.hospital.hms.repository.MedicalRecordRepository;
 import com.hospital.hms.repository.PatientRepository;
 import org.springframework.security.access.AccessDeniedException;
@@ -17,14 +16,12 @@ import java.util.List;
 public class MedicalRecordService {
     private final MedicalRecordRepository recordRepository;
     private final PatientRepository patientRepository;
-    private final DoctorRepository doctorRepository;
     private final AppointmentService appointmentService;
 
     public MedicalRecordService(MedicalRecordRepository recordRepository, PatientRepository patientRepository,
-                                DoctorRepository doctorRepository, AppointmentService appointmentService) {
+                                AppointmentService appointmentService) {
         this.recordRepository = recordRepository;
         this.patientRepository = patientRepository;
-        this.doctorRepository = doctorRepository;
         this.appointmentService = appointmentService;
     }
 
@@ -50,28 +47,21 @@ public class MedicalRecordService {
 
     @Transactional
     public MedicalRecordResponse create(User actor, MedicalRecordRequest request) {
-        if (actor.getRole() != Role.DOCTOR && actor.getRole() != Role.ADMIN) {
-            throw new AccessDeniedException("Only a doctor or administrator can create a medical record.");
+        if (actor.getRole() != Role.DOCTOR) {
+            throw new AccessDeniedException("Only a doctor can create a medical record.");
         }
         Patient patient = patientRepository.findById(request.patientId())
                 .orElseThrow(() -> new ResourceNotFoundException("Patient not found."));
-        Doctor doctor;
-        if (actor instanceof Doctor loggedInDoctor) {
-            if (!appointmentService.doctorHasPatientRelationship(loggedInDoctor.getId(), patient.getId())) {
-                throw new AccessDeniedException("You can only create records for patients assigned to you.");
-            }
-            if (request.doctorId() != null && !request.doctorId().equals(loggedInDoctor.getId())) {
-                throw new AccessDeniedException("You cannot create a record under another doctor's name.");
-            }
-            doctor = loggedInDoctor;
-        } else {
-            if (request.doctorId() == null) {
-                throw new IllegalArgumentException("doctorId is required when an administrator creates a record.");
-            }
-            doctor = doctorRepository.findById(request.doctorId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Doctor not found."));
-            if (!doctor.isActive()) throw new IllegalArgumentException("Select an active doctor.");
+        if (!(actor instanceof Doctor loggedInDoctor)) {
+            throw new AccessDeniedException("Only a doctor can create a medical record.");
         }
+        if (!appointmentService.doctorHasPatientRelationship(loggedInDoctor.getId(), patient.getId())) {
+            throw new AccessDeniedException("You can only create records for patients assigned to you.");
+        }
+        if (request.doctorId() != null && !request.doctorId().equals(loggedInDoctor.getId())) {
+            throw new AccessDeniedException("You cannot create a record under another doctor's name.");
+        }
+        Doctor doctor = loggedInDoctor;
         MedicalRecord record = new MedicalRecord(patient, doctor, request.title(), request.recordType(), request.description());
         return DtoMapper.medicalRecord(recordRepository.save(record));
     }
@@ -103,7 +93,6 @@ public class MedicalRecordService {
     }
 
     private void ensureCanManage(MedicalRecord record, User actor) {
-        if (actor.getRole() == Role.ADMIN) return;
         if (actor.getRole() == Role.DOCTOR && record.getDoctor().getId().equals(actor.getId())) return;
         throw new AccessDeniedException("You cannot modify this medical record.");
     }

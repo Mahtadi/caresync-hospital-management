@@ -42,7 +42,7 @@ public class AppointmentController {
     }
 
     @PatchMapping("/{id}/status")
-    @PreAuthorize("hasAnyRole('DOCTOR','ADMIN')")
+    @PreAuthorize("hasRole('DOCTOR')")
     public AppointmentResponse updateStatus(@PathVariable Long id, @AuthenticationPrincipal User user,
                                              @Valid @RequestBody AppointmentStatusRequest request) {
         return appointmentService.updateStatus(id, user, request.status());
